@@ -1,0 +1,288 @@
+// backend/prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ==========================================
+// ユーザーモデル
+// ==========================================
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  password      String?   // Supabase Auth使用時はnull可
+  name          String
+  role          UserRole  @default(FREE)
+  status        UserStatus @default(ACTIVE)
+  emailVerified Boolean   @default(false)
+  
+  // プロフィール
+  avatar        String?
+  phone         String?
+  company       String?
+  department    String?
+  
+  // メタデータ
+  lastLoginAt   DateTime?
+  lastLoginIp   String?
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  // リレーション
+  subscription  Subscription?
+  videos        Video[]   @relation("UploadedVideos")
+  watchHistory  WatchHistory[]
+  favorites     Favorite[]
+  comments      Comment[]
+  activityLogs  ActivityLog[]
+  
+  @@index([email])
+}
+
+enum UserRole {
+  FREE        // 無料会員
+  PREMIUM     // 有料会員  
+  ADMIN       // 管理者
+  SUPER_ADMIN // スーパー管理者
+}
+
+enum UserStatus {
+  ACTIVE    // アクティブ
+  SUSPENDED // 一時停止
+  DELETED   // 削除済み
+}
+
+// ==========================================
+// サブスクリプション管理
+// ==========================================
+model Subscription {
+  id                String    @id @default(uuid())
+  userId            String    @unique
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  plan              SubscriptionPlan
+  status            SubscriptionStatus
+  currentPeriodStart DateTime
+  currentPeriodEnd  DateTime
+  cancelAtPeriodEnd Boolean   @default(false)
+  
+  // Stripe連携
+  stripeCustomerId  String?   @unique
+  stripeSubscriptionId String? @unique
+  
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  
+  @@index([status])
+}
+
+enum SubscriptionPlan {
+  MONTHLY   // 月額プラン
+  YEARLY    // 年額プラン
+  ENTERPRISE // 企業プラン
+}
+
+enum SubscriptionStatus {
+  ACTIVE    // アクティブ
+  CANCELED  // キャンセル済み
+  EXPIRED   // 期限切れ
+  TRIALING  // トライアル中
+}
+
+// ==========================================
+// 動画コンテンツ
+// ==========================================
+model Video {
+  id            String    @id @default(uuid())
+  title         String
+  description   String?
+  
+  // ファイル情報
+  videoPath     String    // Supabase Storage path
+  thumbnailPath String?   // Supabase Storage path
+  duration      Int       // 秒数
+  fileSize      Int?      // バイト
+  resolution    String?   // 1080p, 720p, etc
+  
+  // アクセス制御
+  isPremium     Boolean   @default(false)
+  isPublished   Boolean   @default(false)
+  publishedAt   DateTime?
+  
+  // 統計
+  viewCount     Int       @default(0)
+  likeCount     Int       @default(0)
+  
+  // カテゴリ
+  categoryId    String
+  category      Category  @relation(fields: [categoryId], references: [id])
+  
+  // アップロード者
+  uploadedById  String
+  uploadedBy    User      @relation("UploadedVideos", fields: [uploadedById], references: [id])
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  // リレーション
+  watchHistory  WatchHistory[]
+  favorites     Favorite[]
+  comments      Comment[]
+  tags          VideoTag[]
+  chapters      Chapter[]
+  
+  @@index([isPremium])
+  @@index([isPublished])
+  @@index([categoryId])
+}
+
+// ==========================================
+// 動画チャプター
+// ==========================================
+model Chapter {
+  id            String    @id @default(uuid())
+  videoId       String
+  video         Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  
+  title         String
+  startTime     Int       // 秒
+  endTime       Int       // 秒
+  order         Int
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  @@unique([videoId, order])
+}
+
+// ==========================================
+// カテゴリ・タグ
+// ==========================================
+model Category {
+  id            String    @id @default(uuid())
+  name          String    @unique
+  slug          String    @unique
+  description   String?
+  icon          String?
+  order         Int       @default(0)
+  
+  videos        Video[]
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  @@index([slug])
+}
+
+model Tag {
+  id            String    @id @default(uuid())
+  name          String    @unique
+  slug          String    @unique
+  
+  videos        VideoTag[]
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+model VideoTag {
+  videoId       String
+  video         Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  tagId         String
+  tag           Tag       @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  
+  @@id([videoId, tagId])
+}
+
+// ==========================================
+// 視聴履歴・進捗
+// ==========================================
+model WatchHistory {
+  id            String    @id @default(uuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  videoId       String
+  video         Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  
+  watchedAt     DateTime  @default(now())
+  watchedSeconds Int      @default(0)
+  completed     Boolean   @default(false)
+  completedAt   DateTime?
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  @@unique([userId, videoId])
+  @@index([userId])
+  @@index([videoId])
+  @@index([watchedAt])
+}
+
+// ==========================================
+// お気に入り
+// ==========================================
+model Favorite {
+  id            String    @id @default(uuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  videoId       String
+  video         Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  
+  createdAt     DateTime  @default(now())
+  
+  @@unique([userId, videoId])
+  @@index([userId])
+  @@index([videoId])
+}
+
+// ==========================================
+// コメント
+// ==========================================
+model Comment {
+  id            String    @id @default(uuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  videoId       String
+  video         Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  
+  content       String
+  
+  parentId      String?
+  parent        Comment?  @relation("CommentTree", fields: [parentId], references: [id])
+  children      Comment[] @relation("CommentTree")
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  @@index([userId])
+  @@index([videoId])
+}
+
+// ==========================================
+// アクティビティログ
+// ==========================================
+model ActivityLog {
+  id            String    @id @default(uuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  action        String    // login, logout, watch_video, etc
+  entityType    String?   // Video, User, etc
+  entityId      String?
+  metadata      Json?
+  
+  ipAddress     String?
+  userAgent     String?
+  
+  createdAt     DateTime  @default(now())
+  
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}
